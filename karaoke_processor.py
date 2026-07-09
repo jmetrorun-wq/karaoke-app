@@ -83,9 +83,15 @@ def _fetch_lyrics(artist: str, title: str, video_duration: Optional[float] = Non
     qui peut avoir une durée très différente de la vidéo karaoké
     Dailymotion choisie (tempo, intro, version live...). Quand on
     connaît la durée de la vidéo, on choisit parmi les résultats celui
-    dont la durée est la plus proche — réduit le décalage sans le
-    garantir (l'utilisateur peut encore ajuster manuellement côté
-    lecteur)."""
+    dont la durée est la plus proche, PUIS on redimensionne linéairement
+    tous les horodatages selon le ratio des deux durées — corrige le
+    décalage résiduel même une fois la meilleure version choisie (utile
+    si aucun résultat LRCLIB ne correspond exactement). Ne garantit rien
+    dans l'absolu (l'utilisateur peut encore ajuster manuellement côté
+    lecteur), et le redimensionnement est borné pour ne pas s'appliquer
+    si l'écart est trop grand pour être une simple différence de tempo
+    (probablement une version structurellement différente, où étirer
+    linéairement ferait plus de mal que de bien)."""
     if not artist or not title:
         return []
     try:
@@ -110,7 +116,25 @@ def _fetch_lyrics(artist: str, title: str, video_duration: Optional[float] = Non
         )
     else:
         best = synced_results[0]
-    return _parse_lrc(best['syncedLyrics'])
+
+    lines = _parse_lrc(best['syncedLyrics'])
+
+    lrc_duration = best.get('duration')
+    if video_duration and lrc_duration:
+        scale = video_duration / lrc_duration
+        if _SCALE_MIN <= scale <= _SCALE_MAX:
+            for line in lines:
+                line['time'] = round(line['time'] * scale, 3)
+
+    return lines
+
+
+# Bornes du redimensionnement linéaire des horodatages (cf. _fetch_lyrics) :
+# au-delà, l'écart de durée est probablement structurel (medley, mauvais
+# résultat de recherche...) et pas une simple différence de tempo/coupe —
+# étirer linéairement dégraderait plutôt qu'améliorer le calage.
+_SCALE_MIN = 0.7
+_SCALE_MAX = 1.3
 
 
 _LRC_LINE_RE = re.compile(r'\[(\d+):(\d+(?:\.\d+)?)\](.*)')
