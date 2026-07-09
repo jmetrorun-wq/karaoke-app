@@ -1,0 +1,158 @@
+"""Traitement karaoké : télécharge une vidéo karaoké Dailymotion (déjà
+instrumentale — pas de démixage nécessaire), génère une version par
+tonalité (librosa.effects.pitch_shift) et récupère les paroles
+synchronisées (LRCLIB, https://lrclib.net — gratuit, sans clé).
+
+Contrairement à la première version de ce projet (upload d'un fichier
+audio original + demucs pour extraire l'instrumental), la source est
+ici une vidéo déjà en version karaoké : demucs — l'étape la plus lente
+du traitement — n'est plus nécessaire.
+"""
+import os
+import re
+import subprocess
+import threading
+import uuid
+from typing import Callable, Optional
+
+import requests
+import soundfile as sf
+
+import dailymotion_source
+
+# Plage de tonalités générées, en demi-tons relatifs à l'original.
+SEMITONES = list(range(-2, 3))  # -2 à +2 inclus
+
+LRCLIB_URL = 'https://lrclib.net/api/search'
+
+_jobs: dict[str, dict] = {}
+_jobs_lock = threading.Lock()
+_running = threading.Lock()  # un seul job à la fois (budget RAM)
+
+
+def start_job(video_id: str, artist: str, title: str, output_dir: str) -> str:
+    """Démarre le traitement karaoké en tâche de fond, retourne un
+    job_id. Lève RuntimeError si un job tourne déjà."""
+    if not _running.acquire(blocking=False):
+        raise RuntimeError(
+            'Un traitement est déjà en cours, réessaie dans quelques instants.'
+        )
+
+    job_id = uuid.uuid4().hex
+    with _jobs_lock:
+        _jobs[job_id] = {'status': 'running', 'progress': 0, 'error': None}
+
+    def run() -> None:
+        try:
+            lyrics = _fetch_lyrics(artist, title)
+            _run_karaoke(video_id, output_dir, job_id,
+                         on_progress=lambda p: _set_progress(job_id, p))
+            with _jobs_lock:
+                _jobs[job_id]['status'] = 'done'
+                _jobs[job_id]['progress'] = 100
+                _jobs[job_id]['lyrics'] = lyrics
+        except Exception as exc:
+            with _jobs_lock:
+                _jobs[job_id]['status'] = 'error'
+                _jobs[job_id]['error'] = str(exc)
+        finally:
+            _running.release()
+
+    threading.Thread(target=run, daemon=True).start()
+    return job_id
+
+
+def get_status(job_id: str) -> Optional[dict]:
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        return dict(job) if job else None
+
+
+def _set_progress(job_id: str, progress: int) -> None:
+    with _jobs_lock:
+        if job_id in _jobs:
+            _jobs[job_id]['progress'] = progress
+
+
+def _fetch_lyrics(artist: str, title: str) -> list[dict]:
+    """Interroge LRCLIB pour les paroles synchronisées. Retourne une
+    liste vide si rien n'est trouvé ou en cas d'erreur réseau — l'appli
+    doit fonctionner sans paroles plutôt que bloquer le traitement."""
+    if not artist or not title:
+        return []
+    try:
+        resp = requests.get(
+            LRCLIB_URL,
+            params={'artist_name': artist, 'track_name': title},
+            timeout=10,
+        )
+        resp.raise_for_status()
+        results = resp.json()
+    except (requests.RequestException, ValueError):
+        return []
+
+    for result in results:
+        synced = result.get('syncedLyrics')
+        if synced:
+            return _parse_lrc(synced)
+    return []
+
+
+_LRC_LINE_RE = re.compile(r'\[(\d+):(\d+(?:\.\d+)?)\](.*)')
+
+
+def _parse_lrc(synced_lyrics: str) -> list[dict]:
+    """Parse le format LRC (`[mm:ss.xx] texte`) en liste {time, text}."""
+    lines = []
+    for raw_line in synced_lyrics.splitlines():
+        m = _LRC_LINE_RE.match(raw_line)
+        if not m:
+            continue
+        minutes, seconds, text = m.groups()
+        time_s = int(minutes) * 60 + float(seconds)
+        text = text.strip()
+        if text:
+            lines.append({'time': round(time_s, 3), 'text': text})
+    return lines
+
+
+def _run_karaoke(
+    video_id: str,
+    output_dir: str,
+    job_id: str,
+    on_progress: Callable[[int], None],
+) -> None:
+    """Orchestre : téléchargement de l'audio Dailymotion (0-40%) puis une
+    version par demi-ton de `SEMITONES` (40-100%), converties en mp3."""
+    audio_path = dailymotion_source.download_audio(
+        video_id, os.path.join(output_dir, f'_dl_{job_id}')
+    )
+    on_progress(40)
+
+    # librosa importé ici seulement (pas au niveau module) — cohérent
+    # avec le principe déjà appliqué dans ce projet et ChordSplit : ne
+    # charger les paquets audio lourds que quand on en a besoin.
+    import librosa
+
+    y, sr = librosa.load(audio_path, sr=None, mono=False)
+    os.unlink(audio_path)
+
+    n = len(SEMITONES)
+    for i, semitone in enumerate(SEMITONES):
+        shifted = y if semitone == 0 else librosa.effects.pitch_shift(y, sr=sr, n_steps=semitone)
+        wav_path = os.path.join(output_dir, f'_tmp_{job_id}_{semitone}.wav')
+        sf.write(wav_path, shifted.T if shifted.ndim > 1 else shifted, sr)
+
+        mp3_name = f'karaoke_{job_id}_{semitone}.mp3'
+        mp3_path = os.path.join(output_dir, mp3_name)
+        result = subprocess.run(
+            ['ffmpeg', '-y', '-i', wav_path, '-codec:a', 'libmp3lame', '-b:a', '192k', mp3_path],
+            capture_output=True, timeout=120,
+        )
+        os.unlink(wav_path)
+        if result.returncode != 0:
+            raise RuntimeError(
+                f'Conversion mp3 échouée (demi-ton {semitone}) : '
+                f'{result.stderr.decode(errors="replace")[-300:]}'
+            )
+        on_progress(40 + round((i + 1) / n * 60))

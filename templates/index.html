@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Karaoké">
+  <meta name="theme-color" content="#1E1E2E">
+  <title>Karaoké — tonalité modifiable</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<div id="app">
+
+  <!-- ════════════════════════ ÉCRAN RECHERCHE ═══════════════════════ -->
+  <section id="screen-search" class="screen active">
+    <div class="upload-center">
+      <div class="app-logo">🎤</div>
+      <h1 class="app-title">Karaoké</h1>
+      <p class="app-subtitle">Cherche une chanson, choisis ta tonalité</p>
+
+      <div class="search-bar">
+        <input type="text" id="input-search" class="text-input" placeholder="Artiste, titre…">
+        <button id="btn-search" class="btn-small-search">🔍</button>
+      </div>
+
+      <ul id="search-results" class="search-results"></ul>
+    </div>
+  </section>
+
+  <!-- ════════════════════════ ÉCRAN CONFIRMATION ════════════════════ -->
+  <section id="screen-confirm" class="screen">
+    <div class="upload-center">
+      <button id="btn-cancel-confirm" class="btn-icon-only">←</button>
+      <h1 class="app-title">Confirmer</h1>
+      <p id="confirm-video-title" class="app-subtitle"></p>
+
+      <div class="lyrics-fields">
+        <input type="text" id="input-artist" class="text-input" placeholder="Artiste (pour les paroles)">
+        <input type="text" id="input-title" class="text-input" placeholder="Titre du morceau">
+      </div>
+
+      <button id="btn-start" class="btn-youtube">Lancer le traitement</button>
+      <p class="format-hint">Artiste/titre servent uniquement à chercher les paroles (LRCLIB) — modifiables si mal détectés.</p>
+    </div>
+  </section>
+
+  <!-- ════════════════════════ ÉCRAN CHARGEMENT ════════════════════ -->
+  <section id="screen-loading" class="screen">
+    <div class="loading-center">
+      <div class="spinner"></div>
+      <p class="loading-title">Traitement en cours…</p>
+      <p class="loading-sub">Téléchargement + génération des tonalités (quelques dizaines de secondes)</p>
+      <div class="separate-progress-wrap">
+        <div class="separate-progress-bar">
+          <div id="loading-progress-fill" class="separate-progress-fill"></div>
+        </div>
+        <span id="loading-progress-label" class="separate-progress-label">0%</span>
+      </div>
+      <div id="loading-error" class="separate-error hidden"></div>
+    </div>
+  </section>
+
+  <!-- ════════════════════════ ÉCRAN LECTEUR ═══════════════════════ -->
+  <section id="screen-player" class="screen">
+    <header class="results-header">
+      <button id="btn-back" class="btn-icon-only" title="Nouveau morceau">←</button>
+      <div class="header-transpose">
+        <button id="btn-tr-down" class="btn-small">−</button>
+        <span id="tr-label" class="tr-label">±0</span>
+        <button id="btn-tr-up" class="btn-small">+</button>
+      </div>
+    </header>
+
+    <div id="lyrics-view" class="lyrics-view">
+      <p id="lyrics-empty" class="lyrics-empty hidden">Pas de paroles synchronisées pour ce morceau.</p>
+    </div>
+
+    <div class="player-bar">
+      <button id="btn-play" class="btn-play" aria-label="Lecture/Pause">▶</button>
+      <span id="time-current" class="time-label">0:00</span>
+      <input type="range" id="seek-bar" class="seek-bar" min="0" max="100" value="0" step="0.1">
+      <span id="time-total" class="time-label">0:00</span>
+    </div>
+  </section>
+
+</div><!-- #app -->
+
+<audio id="audio-player" preload="auto"></audio>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
