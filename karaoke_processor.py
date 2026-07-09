@@ -30,7 +30,7 @@ _jobs_lock = threading.Lock()
 _running = threading.Lock()  # un seul job à la fois (budget RAM)
 
 
-def start_job(video_id: str, artist: str, title: str, video_duration: Optional[float], output_dir: str) -> str:
+def start_job(video_id: str, output_dir: str) -> str:
     """Démarre le traitement karaoké en tâche de fond, retourne un
     job_id. Lève RuntimeError si un job tourne déjà."""
     if not _running.acquire(blocking=False):
@@ -44,13 +44,11 @@ def start_job(video_id: str, artist: str, title: str, video_duration: Optional[f
 
     def run() -> None:
         try:
-            lyrics = _fetch_lyrics(artist, title, video_duration)
             _run_karaoke(video_id, output_dir, job_id,
                          on_progress=lambda p: _set_progress(job_id, p))
             with _jobs_lock:
                 _jobs[job_id]['status'] = 'done'
                 _jobs[job_id]['progress'] = 100
-                _jobs[job_id]['lyrics'] = lyrics
         except Exception as exc:
             with _jobs_lock:
                 _jobs[job_id]['status'] = 'error'
@@ -74,6 +72,11 @@ def _set_progress(job_id: str, progress: int) -> None:
             _jobs[job_id]['progress'] = progress
 
 
+# Non utilisées depuis le passage à l'affichage vidéo (2026-07-09) : le
+# texte karaoké incrusté dans la vidéo Dailymotion, déjà synchronisé par
+# construction, remplace les paroles LRCLIB recalées après coup.
+# Conservées volontairement (pas supprimées) — piste à raffiner plus
+# tard si besoin, cf. mémoire de session.
 def _fetch_lyrics(artist: str, title: str, video_duration: Optional[float] = None) -> list[dict]:
     """Interroge LRCLIB pour les paroles synchronisées. Retourne une
     liste vide si rien n'est trouvé ou en cas d'erreur réseau — l'appli
@@ -161,11 +164,42 @@ def _run_karaoke(
     job_id: str,
     on_progress: Callable[[int], None],
 ) -> None:
-    """Orchestre : téléchargement de l'audio Dailymotion (0-40%) puis une
-    version par demi-ton de `SEMITONES` (40-100%), converties en mp3."""
-    audio_path = dailymotion_source.download_audio(
+    """Orchestre : téléchargement de la vidéo Dailymotion (0-25%),
+    extraction d'une version muette pour l'affichage et de l'audio pour
+    le pitch-shift (25-40%), puis une version audio par demi-ton de
+    `SEMITONES` (40-100%), convertie en mp3.
+
+    La vidéo (texte karaoké incrusté, déjà synchronisé par construction
+    avec son audio d'origine) est servie muette au frontend, qui la
+    rejoue en même temps que l'audio pitch-shifté — cf.
+    static/app.js (videoEl gardé en phase avec audioEl)."""
+    video_path = dailymotion_source.download_video(
         video_id, os.path.join(output_dir, f'_dl_{job_id}')
     )
+    on_progress(25)
+
+    muted_video_path = os.path.join(output_dir, f'karaoke_{job_id}_video.mp4')
+    result = subprocess.run(
+        ['ffmpeg', '-y', '-i', video_path, '-an', '-c:v', 'copy', muted_video_path],
+        capture_output=True, timeout=60,
+    )
+    if result.returncode != 0:
+        os.unlink(video_path)
+        raise RuntimeError(
+            f"Extraction de la vidéo muette échouée : "
+            f"{result.stderr.decode(errors='replace')[-300:]}"
+        )
+
+    audio_path = os.path.join(output_dir, f'_dl_{job_id}.wav')
+    result = subprocess.run(
+        ['ffmpeg', '-y', '-i', video_path, '-vn', audio_path],
+        capture_output=True, timeout=60,
+    )
+    os.unlink(video_path)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"Extraction audio échouée : {result.stderr.decode(errors='replace')[-300:]}"
+        )
     on_progress(40)
 
     # librosa importé ici seulement (pas au niveau module) — cohérent

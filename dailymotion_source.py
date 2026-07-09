@@ -1,11 +1,12 @@
 """Recherche et téléchargement de vidéos karaoké depuis Dailymotion.
 
 API de recherche publique (https://api.dailymotion.com/videos), pas de
-clé requise. Le téléchargement audio passe par yt-dlp, invoqué comme
+clé requise. Le téléchargement passe par yt-dlp, invoqué comme
 sous-processus via `-m yt_dlp` (même motif que demucs ailleurs dans ce
 projet) plutôt que d'appeler un binaire `yt-dlp` qui pourrait ne pas
 être sur le PATH du conteneur.
 """
+import glob
 import subprocess
 import sys
 import time
@@ -48,10 +49,16 @@ def search(query: str, limit: int = 15) -> list[dict]:
     ]
 
 
-def download_audio(video_id: str, output_path_noext: str) -> str:
-    """Télécharge la vidéo Dailymotion `video_id` et en extrait l'audio
-    en wav via le postprocesseur ffmpeg de yt-dlp. Retourne le chemin du
-    fichier produit (`output_path_noext.wav`).
+def download_video(video_id: str, output_path_noext: str) -> str:
+    """Télécharge la vidéo Dailymotion `video_id` (image + son), sans
+    extraction ni conversion. Retourne le chemin du fichier produit.
+
+    Contrairement à l'ancienne approche (audio seul + paroles LRCLIB
+    recalées après coup), on garde ici la vidéo complète : son image
+    sert de source d'affichage (texte karaoké incrusté, déjà
+    synchronisé par construction avec l'audio d'origine) tandis que
+    l'audio en est extrait à part pour le pitch-shift — cf.
+    karaoke_processor._run_karaoke.
 
     Dailymotion renvoie parfois une 403 sur le m3u8 de façon
     intermittente (constaté en test : même vidéo, échoue puis repasse
@@ -62,16 +69,19 @@ def download_audio(video_id: str, output_path_noext: str) -> str:
         result = subprocess.run(
             [
                 sys.executable, '-m', 'yt_dlp',
-                '-f', 'hls-380/bestaudio/best',
-                '-x', '--audio-format', 'wav',
+                '-f', 'hls-380/hls-480/best',
                 '-o', output_path_noext + '.%(ext)s',
                 f'https://www.dailymotion.com/video/{video_id}',
             ],
             capture_output=True, text=True, timeout=180,
         )
         if result.returncode == 0:
-            return output_path_noext + '.wav'
-        last_error = result.stderr[-300:]
+            matches = glob.glob(output_path_noext + '.*')
+            if matches:
+                return matches[0]
+            last_error = 'Téléchargement réussi mais fichier introuvable.'
+        else:
+            last_error = result.stderr[-300:]
         if attempt < _DOWNLOAD_ATTEMPTS:
             time.sleep(_RETRY_DELAY_S)
 
