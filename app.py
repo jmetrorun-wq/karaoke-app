@@ -50,12 +50,16 @@ def process():
     video_id = (data.get('video_id') or '').strip()
     artist = (data.get('artist') or '').strip()
     title = (data.get('title') or '').strip()
+    try:
+        video_duration = float(data.get('duration'))
+    except (TypeError, ValueError):
+        video_duration = None
 
     if not video_id:
         return jsonify({'error': 'Aucune vidéo sélectionnée.'}), 400
 
     try:
-        job_id = karaoke_processor.start_job(video_id, artist, title, OUTPUT_DIR)
+        job_id = karaoke_processor.start_job(video_id, artist, title, video_duration, OUTPUT_DIR)
     except RuntimeError as exc:
         return jsonify({'error': str(exc)}), 409
 

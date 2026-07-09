@@ -5,9 +5,11 @@ const state = {
   semitones: [],
   transpose: 0,          // demi-ton actuellement sélectionné
   lyrics: [],             // [{time, text}, ...]
+  lyricsLineEnds: [],      // fin estimée de chaque ligne (pour la surbrillance mot par mot)
+  lyricsOffset: 0,         // secondes ajoutées au temps de lecture avant comparaison aux horodatages LRCLIB
   activeLyricIdx: -1,
   duration: 0,
-  selectedVideo: null,    // {id, title, ...} en attente de confirmation
+  selectedVideo: null,    // {id, title, duration, ...} en attente de confirmation
 };
 
 // ── DOM ────────────────────────────────────────────────────────────
@@ -34,6 +36,10 @@ const btnTrUp        = document.getElementById('btn-tr-up');
 const trLabel        = document.getElementById('tr-label');
 const lyricsView     = document.getElementById('lyrics-view');
 const lyricsEmpty    = document.getElementById('lyrics-empty');
+const syncRow        = document.getElementById('sync-row');
+const syncLabel      = document.getElementById('sync-label');
+const btnSyncMinus   = document.getElementById('btn-sync-minus');
+const btnSyncPlus    = document.getElementById('btn-sync-plus');
 const btnPlay        = document.getElementById('btn-play');
 const seekBar        = document.getElementById('seek-bar');
 const timeCurrent    = document.getElementById('time-current');
@@ -142,6 +148,7 @@ btnStart.addEventListener('click', async () => {
         video_id: state.selectedVideo.id,
         artist: inputArtist.value.trim(),
         title: inputTitle.value.trim(),
+        duration: state.selectedVideo.duration,
       }),
     });
     const data = await res.json();
@@ -189,6 +196,7 @@ function startPlayer() {
   state.transpose = 0;
   state.activeLyricIdx = -1;
   trLabel.textContent = '±0';
+  setLyricsOffset(0);
   renderLyrics();
   loadAudio(0.0, false);
   showScreen('player');
@@ -210,13 +218,28 @@ function loadAudio(atTime, wasPlaying) {
 function renderLyrics() {
   lyricsView.querySelectorAll('.lyrics-line').forEach(el => el.remove());
   lyricsEmpty.classList.toggle('hidden', state.lyrics.length > 0);
+  syncRow.classList.toggle('hidden', state.lyrics.length === 0);
+
+  // Fin estimée de chaque ligne (début de la suivante, ou +4s pour la
+  // dernière) — sert à répartir la surbrillance mot par mot au sein
+  // d'une ligne, LRCLIB ne fournissant que des horodatages par ligne.
+  state.lyricsLineEnds = state.lyrics.map((line, idx) => {
+    const next = state.lyrics[idx + 1];
+    return next ? next.time : line.time + 4;
+  });
+
   state.lyrics.forEach((line, idx) => {
     const p = document.createElement('p');
     p.className = 'lyrics-line';
     p.dataset.idx = idx;
-    p.textContent = line.text;
+    line.text.trim().split(/\s+/).forEach((word, wIdx, arr) => {
+      const span = document.createElement('span');
+      span.className = 'word';
+      span.textContent = word + (wIdx < arr.length - 1 ? ' ' : '');
+      p.appendChild(span);
+    });
     p.addEventListener('click', () => {
-      audioEl.currentTime = line.time;
+      audioEl.currentTime = Math.max(0, line.time - state.lyricsOffset);
     });
     lyricsView.appendChild(p);
   });
@@ -225,19 +248,55 @@ function renderLyrics() {
 function updateLyricsAt(time) {
   const lyrics = state.lyrics;
   if (!lyrics.length) return;
+  const adjusted = time + state.lyricsOffset;
+
   let idx = -1;
   for (let i = 0; i < lyrics.length; i++) {
-    if (lyrics[i].time <= time) idx = i;
+    if (lyrics[i].time <= adjusted) idx = i;
     else break;
   }
-  if (idx === state.activeLyricIdx) return;
-  state.activeLyricIdx = idx;
-  lyricsView.querySelectorAll('.lyrics-line').forEach(el => {
-    const active = Number(el.dataset.idx) === idx;
-    el.classList.toggle('active', active);
-    if (active) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  });
+
+  if (idx !== state.activeLyricIdx) {
+    const prevIdx = state.activeLyricIdx;
+    state.activeLyricIdx = idx;
+    lyricsView.querySelectorAll('.lyrics-line').forEach(el => {
+      const lineIdx = Number(el.dataset.idx);
+      const active = lineIdx === idx;
+      el.classList.toggle('active', active);
+      if (active) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      if (lineIdx === prevIdx) resetLineWords(el);
+    });
+  }
+
+  updateWordHighlight(idx, adjusted);
 }
+
+function resetLineWords(el) {
+  el.querySelectorAll('.word.sung').forEach(w => w.classList.remove('sung'));
+}
+
+function updateWordHighlight(idx, adjusted) {
+  if (idx < 0) return;
+  const line = state.lyrics[idx];
+  const el = lyricsView.querySelector(`.lyrics-line[data-idx="${idx}"]`);
+  if (!el) return;
+  const words = el.querySelectorAll('.word');
+  if (!words.length) return;
+
+  const lineEnd = state.lyricsLineEnds[idx];
+  const fraction = Math.max(0, Math.min(1, (adjusted - line.time) / Math.max(0.1, lineEnd - line.time)));
+  const sungCount = Math.floor(fraction * words.length);
+  words.forEach((w, i) => w.classList.toggle('sung', i < sungCount));
+}
+
+// ── Synchronisation manuelle des paroles ──────────────────────────────
+function setLyricsOffset(v) {
+  state.lyricsOffset = Math.round(v * 10) / 10;
+  syncLabel.textContent = `${state.lyricsOffset >= 0 ? '+' : ''}${state.lyricsOffset.toFixed(1)}s`;
+}
+
+btnSyncMinus.addEventListener('click', () => setLyricsOffset(state.lyricsOffset - 0.5));
+btnSyncPlus.addEventListener('click', () => setLyricsOffset(state.lyricsOffset + 0.5));
 
 // ── Transposition ──────────────────────────────────────────────────
 function setTranspose(n) {

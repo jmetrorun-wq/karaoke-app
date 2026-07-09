@@ -224,6 +224,16 @@ html, body {
 }
 .tr-label { font-size: 0.95rem; font-weight: 600; min-width: 32px; text-align: center; }
 
+.sync-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--border);
+}
+.sync-label-text { font-size: 0.8rem; color: var(--text-dim); }
+
 .lyrics-view {
   flex: 1;
   overflow-y: auto;
@@ -236,14 +246,16 @@ html, body {
 .lyrics-line {
   font-size: 1.3rem;
   font-weight: 600;
-  color: var(--text-dim);
   text-align: center;
-  transition: color 0.2s, transform 0.2s;
+  transition: transform 0.2s;
 }
-.lyrics-line.active {
-  color: var(--accent);
-  transform: scale(1.06);
+.lyrics-line.active { transform: scale(1.06); }
+.word {
+  color: var(--text-dim);
+  transition: color 0.15s ease;
 }
+.lyrics-line.active .word { color: var(--text); }
+.lyrics-line.active .word.sung { color: var(--accent); }
 .lyrics-empty {
   text-align: center;
   color: var(--text-dim);

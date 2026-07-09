@@ -30,7 +30,7 @@ _jobs_lock = threading.Lock()
 _running = threading.Lock()  # un seul job à la fois (budget RAM)
 
 
-def start_job(video_id: str, artist: str, title: str, output_dir: str) -> str:
+def start_job(video_id: str, artist: str, title: str, video_duration: Optional[float], output_dir: str) -> str:
     """Démarre le traitement karaoké en tâche de fond, retourne un
     job_id. Lève RuntimeError si un job tourne déjà."""
     if not _running.acquire(blocking=False):
@@ -44,7 +44,7 @@ def start_job(video_id: str, artist: str, title: str, output_dir: str) -> str:
 
     def run() -> None:
         try:
-            lyrics = _fetch_lyrics(artist, title)
+            lyrics = _fetch_lyrics(artist, title, video_duration)
             _run_karaoke(video_id, output_dir, job_id,
                          on_progress=lambda p: _set_progress(job_id, p))
             with _jobs_lock:
@@ -74,10 +74,18 @@ def _set_progress(job_id: str, progress: int) -> None:
             _jobs[job_id]['progress'] = progress
 
 
-def _fetch_lyrics(artist: str, title: str) -> list[dict]:
+def _fetch_lyrics(artist: str, title: str, video_duration: Optional[float] = None) -> list[dict]:
     """Interroge LRCLIB pour les paroles synchronisées. Retourne une
     liste vide si rien n'est trouvé ou en cas d'erreur réseau — l'appli
-    doit fonctionner sans paroles plutôt que bloquer le traitement."""
+    doit fonctionner sans paroles plutôt que bloquer le traitement.
+
+    LRCLIB cale ses horodatages sur l'enregistrement studio original,
+    qui peut avoir une durée très différente de la vidéo karaoké
+    Dailymotion choisie (tempo, intro, version live...). Quand on
+    connaît la durée de la vidéo, on choisit parmi les résultats celui
+    dont la durée est la plus proche — réduit le décalage sans le
+    garantir (l'utilisateur peut encore ajuster manuellement côté
+    lecteur)."""
     if not artist or not title:
         return []
     try:
@@ -91,11 +99,18 @@ def _fetch_lyrics(artist: str, title: str) -> list[dict]:
     except (requests.RequestException, ValueError):
         return []
 
-    for result in results:
-        synced = result.get('syncedLyrics')
-        if synced:
-            return _parse_lrc(synced)
-    return []
+    synced_results = [r for r in results if r.get('syncedLyrics')]
+    if not synced_results:
+        return []
+
+    if video_duration:
+        best = min(
+            synced_results,
+            key=lambda r: abs((r.get('duration') or 0) - video_duration),
+        )
+    else:
+        best = synced_results[0]
+    return _parse_lrc(best['syncedLyrics'])
 
 
 _LRC_LINE_RE = re.compile(r'\[(\d+):(\d+(?:\.\d+)?)\](.*)')
