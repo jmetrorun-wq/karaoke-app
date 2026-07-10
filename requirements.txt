@@ -8,3 +8,4 @@ audioread>=3.0.0
 requests>=2.31.0
 yt-dlp>=2024.1
 curl_cffi>=0.7.0
+google-cloud-storage>=2.10.0

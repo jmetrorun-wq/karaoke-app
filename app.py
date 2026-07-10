@@ -7,6 +7,7 @@ import time
 from flask import Flask, jsonify, request, send_file, render_template
 
 import dailymotion_source
+import history_cache
 import karaoke_processor
 
 app = Flask(__name__, static_folder='static', template_folder='templates')
@@ -52,12 +53,23 @@ def process():
     if not video_id:
         return jsonify({'error': 'Aucune vidéo sélectionnée.'}), 400
 
+    meta = {
+        'title': data.get('title', ''),
+        'thumbnail': data.get('thumbnail'),
+        'channel': data.get('channel'),
+        'duration': data.get('duration'),
+    }
     try:
-        job_id = karaoke_processor.start_job(video_id, OUTPUT_DIR)
+        job_id = karaoke_processor.start_job(video_id, OUTPUT_DIR, meta)
     except RuntimeError as exc:
         return jsonify({'error': str(exc)}), 409
 
     return jsonify({'job_id': job_id})
+
+
+@app.route('/api/history')
+def history():
+    return jsonify({'history': history_cache.list_history()})
 
 
 @app.route('/api/process/status/<job_id>')

@@ -19,6 +19,7 @@ import requests
 import soundfile as sf
 
 import dailymotion_source
+import history_cache
 
 # Plage de tonalités générées, en demi-tons relatifs à l'original.
 SEMITONES = list(range(-2, 3))  # -2 à +2 inclus
@@ -30,9 +31,11 @@ _jobs_lock = threading.Lock()
 _running = threading.Lock()  # un seul job à la fois (budget RAM)
 
 
-def start_job(video_id: str, output_dir: str) -> str:
+def start_job(video_id: str, output_dir: str, meta: Optional[dict] = None) -> str:
     """Démarre le traitement karaoké en tâche de fond, retourne un
-    job_id. Lève RuntimeError si un job tourne déjà."""
+    job_id. Lève RuntimeError si un job tourne déjà. `meta`
+    (title/thumbnail/channel/duration, tels que renvoyés par
+    dailymotion_source.search) sert à alimenter l'historique."""
     if not _running.acquire(blocking=False):
         raise RuntimeError(
             'Un traitement est déjà en cours, réessaie dans quelques instants.'
@@ -44,7 +47,7 @@ def start_job(video_id: str, output_dir: str) -> str:
 
     def run() -> None:
         try:
-            _run_karaoke(video_id, output_dir, job_id,
+            _run_karaoke(video_id, output_dir, job_id, meta or {},
                          on_progress=lambda p: _set_progress(job_id, p))
             with _jobs_lock:
                 _jobs[job_id]['status'] = 'done'
@@ -162,6 +165,7 @@ def _run_karaoke(
     video_id: str,
     output_dir: str,
     job_id: str,
+    meta: dict,
     on_progress: Callable[[int], None],
 ) -> None:
     """Orchestre : téléchargement de la vidéo Dailymotion (0-25%),
@@ -172,7 +176,17 @@ def _run_karaoke(
     La vidéo (texte karaoké incrusté, déjà synchronisé par construction
     avec son audio d'origine) est servie muette au frontend, qui la
     rejoue en même temps que l'audio pitch-shifté — cf.
-    static/app.js (videoEl gardé en phase avec audioEl)."""
+    static/app.js (videoEl gardé en phase avec audioEl).
+
+    Si `video_id` a déjà été traité par le passé, les fichiers sont
+    restaurés depuis le cache persistant (history_cache, Google Cloud
+    Storage) au lieu de retélécharger/retraiter — évite l'essentiel du
+    temps de traitement (~1-2 min) sur un morceau déjà rejoué."""
+    if history_cache.try_restore(video_id, SEMITONES, output_dir, job_id):
+        on_progress(100)
+        history_cache.record_watch(video_id, meta)
+        return
+
     video_path = dailymotion_source.download_video(
         video_id, os.path.join(output_dir, f'_dl_{job_id}')
     )
@@ -229,3 +243,6 @@ def _run_karaoke(
                 f'{result.stderr.decode(errors="replace")[-300:]}'
             )
         on_progress(40 + round((i + 1) / n * 60))
+
+    history_cache.store_processed(video_id, SEMITONES, output_dir, job_id)
+    history_cache.record_watch(video_id, meta)

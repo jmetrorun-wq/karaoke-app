@@ -6,6 +6,7 @@ const state = {
   transpose: 0,          // demi-ton actuellement sélectionné
   duration: 0,
   selectedVideo: null,    // {id, title, duration, ...} en attente de confirmation
+  historyIds: new Set(),  // video_id déjà en cache (badge ⚡ dans les résultats de recherche)
 };
 
 // ── DOM ────────────────────────────────────────────────────────────
@@ -18,6 +19,8 @@ const screens = {
 const inputSearch      = document.getElementById('input-search');
 const btnSearch        = document.getElementById('btn-search');
 const searchResults    = document.getElementById('search-results');
+const historySection   = document.getElementById('history-section');
+const historyList      = document.getElementById('history-list');
 const confirmVideoTitle = document.getElementById('confirm-video-title');
 const btnCancelConfirm = document.getElementById('btn-cancel-confirm');
 const btnStart       = document.getElementById('btn-start');
@@ -51,6 +54,7 @@ function fmtTime(s) {
 async function runSearch() {
   const q = inputSearch.value.trim();
   if (!q) return;
+  historySection.classList.add('hidden');
   searchResults.innerHTML = '<li class="search-status">Recherche…</li>';
   try {
     const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
@@ -68,18 +72,47 @@ function renderResults(results) {
     return;
   }
   for (const video of results) {
-    const li = document.createElement('li');
-    li.className = 'search-result';
-    const duration = video.duration ? fmtTime(video.duration) : '';
-    li.innerHTML = `
-      <img class="search-thumb" src="${video.thumbnail ?? ''}" alt="">
-      <div class="search-info">
-        <p class="search-title">${escapeHtml(video.title)}</p>
-        <p class="search-meta">${escapeHtml(video.channel ?? '')}${duration ? ' · ' + duration : ''}</p>
-      </div>
-    `;
-    li.addEventListener('click', () => selectVideo(video));
-    searchResults.appendChild(li);
+    searchResults.appendChild(buildVideoListItem(video));
+  }
+}
+
+function buildVideoListItem(video) {
+  const li = document.createElement('li');
+  li.className = 'search-result';
+  const duration = video.duration ? fmtTime(video.duration) : '';
+  const cached = state.historyIds.has(video.id) ? '<span class="cache-badge" title="Déjà en cache, chargement rapide">⚡</span>' : '';
+  li.innerHTML = `
+    <img class="search-thumb" src="${video.thumbnail ?? ''}" alt="">
+    <div class="search-info">
+      <p class="search-title">${escapeHtml(video.title)}${cached}</p>
+      <p class="search-meta">${escapeHtml(video.channel ?? '')}${duration ? ' · ' + duration : ''}</p>
+    </div>
+  `;
+  li.addEventListener('click', () => selectVideo(video));
+  return li;
+}
+
+// ── Historique ─────────────────────────────────────────────────────
+// Morceaux déjà traités par le passé (cache persistant côté serveur,
+// cf. history_cache.py) : les rejouer saute le téléchargement/traitement
+// (~1-2 min) au profit d'une copie quasi instantanée depuis le cache.
+async function renderHistory() {
+  try {
+    const res = await fetch('/api/history');
+    const data = await res.json();
+    const items = data.history ?? [];
+    state.historyIds = new Set(items.map((h) => h.id));
+
+    historyList.innerHTML = '';
+    for (const video of items) {
+      historyList.appendChild(buildVideoListItem(video));
+    }
+    const showHistory = items.length > 0 && searchResults.children.length === 0;
+    historySection.classList.toggle('hidden', !showHistory);
+  } catch (err) {
+    // Historique indisponible (bucket inaccessible, etc.) : dégrade
+    // silencieusement, la recherche reste utilisable sans lui.
+    historySection.classList.add('hidden');
   }
 }
 
@@ -117,7 +150,13 @@ btnStart.addEventListener('click', async () => {
     const res = await fetch('/api/process', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ video_id: state.selectedVideo.id }),
+      body: JSON.stringify({
+        video_id: state.selectedVideo.id,
+        title: state.selectedVideo.title,
+        thumbnail: state.selectedVideo.thumbnail,
+        channel: state.selectedVideo.channel,
+        duration: state.selectedVideo.duration,
+      }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error ?? `Erreur ${res.status}`);
@@ -326,7 +365,9 @@ btnBack.addEventListener('click', () => {
   searchResults.innerHTML = '';
   state.selectedVideo = null;
   showScreen('search');
+  renderHistory();
 });
 
 // ── Init ───────────────────────────────────────────────────────────
 showScreen('search');
+renderHistory();

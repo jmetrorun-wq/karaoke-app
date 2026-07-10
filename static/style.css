@@ -112,6 +112,20 @@ html, body {
   color: var(--text-dim);
   padding: 1rem 0;
 }
+.history-section { margin-top: 1.2rem; }
+.history-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  margin-bottom: 0.6rem;
+}
+.cache-badge {
+  flex-shrink: 0;
+  font-size: 0.85rem;
+  margin-left: 0.3rem;
+}
 #screen-confirm .btn-icon-only { margin-bottom: 1rem; }
 .text-input {
   padding: 0.7rem 0.9rem;
