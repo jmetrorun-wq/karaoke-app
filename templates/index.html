@@ -41,8 +41,16 @@
   <section id="screen-confirm" class="screen">
     <div class="upload-center">
       <button id="btn-cancel-confirm" class="btn-icon-only">←</button>
-      <h1 class="app-title">Confirmer</h1>
-      <p id="confirm-video-title" class="app-subtitle"></p>
+
+      <div class="media-card">
+        <div class="media-thumb-wrap media-thumb-wrap-lg">
+          <div class="media-thumb-fallback">🎤</div>
+          <img id="confirm-thumb" class="media-thumb" alt="">
+        </div>
+        <p id="confirm-video-title" class="media-title"></p>
+        <p id="confirm-video-meta" class="media-meta"></p>
+        <p id="confirm-cache-hint" class="cache-hint hidden">⚡ Déjà en cache — chargement quasi instantané</p>
+      </div>
 
       <button id="btn-start" class="btn-youtube">Lancer le traitement</button>
     </div>
@@ -51,9 +59,17 @@
   <!-- ════════════════════════ ÉCRAN CHARGEMENT ════════════════════ -->
   <section id="screen-loading" class="screen">
     <div class="loading-center">
+      <div class="media-card">
+        <div class="media-thumb-wrap media-thumb-wrap-lg">
+          <div class="media-thumb-fallback">🎤</div>
+          <img id="loading-thumb" class="media-thumb" alt="">
+        </div>
+        <p id="loading-video-title" class="media-title"></p>
+      </div>
+
       <div class="spinner"></div>
-      <p class="loading-title">Traitement en cours…</p>
-      <p class="loading-sub">Téléchargement + génération des tonalités (quelques dizaines de secondes)</p>
+      <p id="loading-title" class="loading-title">Traitement en cours…</p>
+      <p id="loading-sub" class="loading-sub">Téléchargement + génération des tonalités (environ 1 à 2 minutes)</p>
       <div class="separate-progress-wrap">
         <div class="separate-progress-bar">
           <div id="loading-progress-fill" class="separate-progress-fill"></div>
@@ -68,6 +84,7 @@
   <section id="screen-player" class="screen">
     <header class="results-header">
       <button id="btn-back" class="btn-icon-only" title="Nouveau morceau">←</button>
+      <span id="player-title" class="player-title"></span>
       <div class="header-transpose">
         <button id="btn-tr-down" class="btn-small">−</button>
         <span id="tr-label" class="tr-label">±0</span>

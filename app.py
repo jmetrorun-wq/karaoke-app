@@ -59,12 +59,13 @@ def process():
         'channel': data.get('channel'),
         'duration': data.get('duration'),
     }
+    cached = history_cache.is_cached(video_id, karaoke_processor.SEMITONES)
     try:
         job_id = karaoke_processor.start_job(video_id, OUTPUT_DIR, meta)
     except RuntimeError as exc:
         return jsonify({'error': str(exc)}), 409
 
-    return jsonify({'job_id': job_id})
+    return jsonify({'job_id': job_id, 'cached': cached})
 
 
 @app.route('/api/history')

@@ -76,6 +76,20 @@ def try_restore(video_id: str, semitones: list[int], output_dir: str, job_id: st
         return False
 
 
+def is_cached(video_id: str, semitones: list[int]) -> bool:
+    """Vérification légère (sans téléchargement) utilisée par /api/process
+    pour informer tout de suite le frontend que le chargement sera quasi
+    instantané, sans attendre le premier passage dans _run_karaoke."""
+    try:
+        prefix = _video_prefix(video_id)
+        existing = {b.name[len(prefix):] for b in _bucket().list_blobs(prefix=prefix)}
+        needed = {'video.mp4'} | {f'audio_{s}.mp3' for s in semitones}
+        return needed.issubset(existing)
+    except Exception:
+        logger.exception('Vérification du cache échouée pour %s', video_id)
+        return False
+
+
 def store_processed(video_id: str, semitones: list[int], output_dir: str, job_id: str) -> None:
     """Envoie les fichiers fraîchement traités vers le cache, pour
     réutilisation lors d'un futur visionnage du même `video_id`."""

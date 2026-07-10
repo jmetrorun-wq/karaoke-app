@@ -21,12 +21,20 @@ const btnSearch        = document.getElementById('btn-search');
 const searchResults    = document.getElementById('search-results');
 const historySection   = document.getElementById('history-section');
 const historyList      = document.getElementById('history-list');
+const confirmThumb      = document.getElementById('confirm-thumb');
 const confirmVideoTitle = document.getElementById('confirm-video-title');
+const confirmVideoMeta  = document.getElementById('confirm-video-meta');
+const confirmCacheHint  = document.getElementById('confirm-cache-hint');
 const btnCancelConfirm = document.getElementById('btn-cancel-confirm');
 const btnStart       = document.getElementById('btn-start');
+const loadingThumb    = document.getElementById('loading-thumb');
+const loadingVideoTitle = document.getElementById('loading-video-title');
+const loadingTitleEl  = document.getElementById('loading-title');
+const loadingSubEl    = document.getElementById('loading-sub');
 const loadingFill    = document.getElementById('loading-progress-fill');
 const loadingLabel   = document.getElementById('loading-progress-label');
 const loadingError   = document.getElementById('loading-error');
+const playerTitle     = document.getElementById('player-title');
 const btnBack        = document.getElementById('btn-back');
 const btnTrDown      = document.getElementById('btn-tr-down');
 const btnTrUp        = document.getElementById('btn-tr-up');
@@ -81,8 +89,14 @@ function buildVideoListItem(video) {
   li.className = 'search-result';
   const duration = video.duration ? fmtTime(video.duration) : '';
   const cached = state.historyIds.has(video.id) ? '<span class="cache-badge" title="Déjà en cache, chargement rapide">⚡</span>' : '';
+  const thumbImg = video.thumbnail
+    ? `<img class="media-thumb" src="${escapeHtml(video.thumbnail)}" alt="" onerror="this.remove()">`
+    : '';
   li.innerHTML = `
-    <img class="search-thumb" src="${video.thumbnail ?? ''}" alt="">
+    <div class="media-thumb-wrap media-thumb-wrap-sm">
+      <div class="media-thumb-fallback">🎤</div>
+      ${thumbImg}
+    </div>
     <div class="search-info">
       <p class="search-title">${escapeHtml(video.title)}${cached}</p>
       <p class="search-meta">${escapeHtml(video.channel ?? '')}${duration ? ' · ' + duration : ''}</p>
@@ -130,7 +144,12 @@ inputSearch.addEventListener('keydown', (e) => {
 // ── Confirmation ───────────────────────────────────────────────────
 function selectVideo(video) {
   state.selectedVideo = video;
+  confirmThumb.src = video.thumbnail ?? '';
+  confirmThumb.style.display = video.thumbnail ? '' : 'none';
   confirmVideoTitle.textContent = video.title;
+  const duration = video.duration ? fmtTime(video.duration) : '';
+  confirmVideoMeta.textContent = [video.channel, duration].filter(Boolean).join(' · ');
+  confirmCacheHint.classList.toggle('hidden', !state.historyIds.has(video.id));
   showScreen('confirm');
 }
 
@@ -139,11 +158,19 @@ btnCancelConfirm.addEventListener('click', () => {
   showScreen('search');
 });
 
+confirmThumb.addEventListener('error', () => { confirmThumb.style.display = 'none'; });
+loadingThumb.addEventListener('error', () => { loadingThumb.style.display = 'none'; });
+
 btnStart.addEventListener('click', async () => {
   if (!state.selectedVideo) return;
+  const video = state.selectedVideo;
   loadingError.classList.add('hidden');
   loadingFill.style.width = '0%';
   loadingLabel.textContent = '0%';
+  loadingThumb.src = video.thumbnail ?? '';
+  loadingThumb.style.display = video.thumbnail ? '' : 'none';
+  loadingVideoTitle.textContent = video.title;
+  setLoadingCopy(state.historyIds.has(video.id));
   showScreen('loading');
 
   try {
@@ -151,21 +178,32 @@ btnStart.addEventListener('click', async () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        video_id: state.selectedVideo.id,
-        title: state.selectedVideo.title,
-        thumbnail: state.selectedVideo.thumbnail,
-        channel: state.selectedVideo.channel,
-        duration: state.selectedVideo.duration,
+        video_id: video.id,
+        title: video.title,
+        thumbnail: video.thumbnail,
+        channel: video.channel,
+        duration: video.duration,
       }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error ?? `Erreur ${res.status}`);
     state.jobId = data.job_id;
+    setLoadingCopy(data.cached);
     pollStatus();
   } catch (err) {
     showLoadingError(err.message);
   }
 });
+
+function setLoadingCopy(cached) {
+  if (cached) {
+    loadingTitleEl.textContent = 'Chargement depuis l’historique…';
+    loadingSubEl.textContent = '⚡ Déjà traité, quasi instantané';
+  } else {
+    loadingTitleEl.textContent = 'Traitement en cours…';
+    loadingSubEl.textContent = 'Téléchargement + génération des tonalités (environ 1 à 2 minutes)';
+  }
+}
 
 function showLoadingError(message) {
   loadingError.textContent = message;
@@ -205,6 +243,7 @@ function pollStatus() {
 function startPlayer() {
   state.transpose = 0;
   trLabel.textContent = '±0';
+  playerTitle.textContent = state.selectedVideo?.title ?? '';
   loadVideo();
   loadAudio(0.0, false);
   showScreen('player');
