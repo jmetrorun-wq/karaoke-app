@@ -39,6 +39,7 @@ function showScreen(name) {
   for (const [k, el] of Object.entries(screens)) {
     el.classList.toggle('active', k === name);
   }
+  updateOrientation();
 }
 
 function fmtTime(s) {
@@ -274,6 +275,46 @@ function stopSyncLoop() {
     syncLoopId = null;
   }
 }
+
+// ── Plein écran en paysage ───────────────────────────────────────────
+// Pas d'API Fullscreen native : sur iOS Safari elle n'existe que pour
+// un <video> seul (webkitEnterFullscreen), ce qui donnerait ses propres
+// contrôles natifs à la vidéo muette et désynchroniserait l'audio
+// transposé. On simule le plein écran en CSS à la place — suffisant en
+// usage réel (PWA installée = pas de barre d'adresse Safari, et
+// AirPlay/duplication d'écran vers une TV recopie simplement l'écran
+// du téléphone tel quel).
+const videoWrap = document.querySelector('.video-wrap');
+const mqLandscape = window.matchMedia('(orientation: landscape)');
+let hideControlsTimer = null;
+
+function scheduleHideControls() {
+  clearTimeout(hideControlsTimer);
+  hideControlsTimer = setTimeout(() => {
+    document.body.classList.remove('controls-visible');
+  }, 3000);
+}
+
+function updateOrientation() {
+  const active = mqLandscape.matches && screens.player.classList.contains('active');
+  document.body.classList.toggle('landscape-player', active);
+  if (active) {
+    document.body.classList.add('controls-visible');
+    scheduleHideControls();
+  } else {
+    clearTimeout(hideControlsTimer);
+    document.body.classList.remove('controls-visible');
+  }
+}
+
+mqLandscape.addEventListener('change', updateOrientation);
+
+videoWrap.addEventListener('click', () => {
+  if (!document.body.classList.contains('landscape-player')) return;
+  const visible = document.body.classList.toggle('controls-visible');
+  if (visible) scheduleHideControls();
+  else clearTimeout(hideControlsTimer);
+});
 
 // ── Retour ─────────────────────────────────────────────────────────
 btnBack.addEventListener('click', () => {

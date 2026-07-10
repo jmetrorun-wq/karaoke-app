@@ -244,3 +244,37 @@ html, body {
 }
 .time-label { font-size: 0.8rem; color: var(--text-dim); min-width: 34px; }
 .seek-bar { flex: 1; accent-color: var(--accent); }
+
+/* ── Plein écran en paysage ──────────────────────────────────────── */
+body.landscape-player #screen-player .video-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0)
+           env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
+}
+body.landscape-player #screen-player .results-header,
+body.landscape-player #screen-player .player-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  background: rgba(12, 12, 24, 0.75);
+  backdrop-filter: blur(6px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+body.landscape-player #screen-player .results-header {
+  top: 0;
+  padding-top: max(0.6rem, var(--safe-top));
+}
+body.landscape-player #screen-player .player-bar {
+  bottom: 0;
+  padding-bottom: max(0.8rem, var(--safe-bot));
+}
+body.landscape-player.controls-visible #screen-player .results-header,
+body.landscape-player.controls-visible #screen-player .player-bar {
+  opacity: 1;
+  pointer-events: auto;
+}
