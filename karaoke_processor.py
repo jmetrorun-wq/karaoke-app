@@ -8,6 +8,8 @@ audio original + demucs pour extraire l'instrumental), la source est
 ici une vidéo déjà en version karaoké : demucs — l'étape la plus lente
 du traitement — n'est plus nécessaire.
 """
+import concurrent.futures
+import multiprocessing
 import os
 import re
 import subprocess
@@ -22,7 +24,34 @@ import dailymotion_source
 import history_cache
 
 # Plage de tonalités générées, en demi-tons relatifs à l'original.
-SEMITONES = list(range(-2, 3))  # -2 à +2 inclus
+SEMITONES = list(range(-4, 3))  # -4 à +2 inclus
+
+# Nombre de tonalités traitées en parallèle (multiprocessing, pas
+# threading — librosa.effects.pitch_shift est CPU-bound et ne relâche
+# pas le GIL). Calé sur les 2 vCPU de l'instance Cloud Run (cf. le
+# `--cpu 2` du déploiement) : au-delà, les processus se contenteraient
+# de se disputer les mêmes cœurs sans accélérer le traitement, pour un
+# coût mémoire (chaque worker garde sa propre copie de l'audio décodé).
+_PITCH_SHIFT_WORKERS = 2
+
+# Historique des essais (2026-09-15), tous testés en conditions réelles
+# sur Cloud Run :
+# - `spawn` (réimporte tout l'interpréteur par worker) : dépasse la
+#   limite mémoire de 4Gi au 1er job réel, conteneur tué (signal 9).
+# - `fork` (défaut sous Linux, partage la mémoire du parent par
+#   copie-sur-écriture) : même symptôme, mais pire — la mémoire d'un
+#   worker *grossit à chaque tonalité qu'il enchaîne* (fragmentation/
+#   buffers STFT non rendus à l'OS par librosa/numpy), au point de
+#   dépasser 8Gi sur un 2e run avec la même charge de travail. `fork`
+#   est incompatible avec `max_tasks_per_child` (lève `ValueError`),
+#   qui est justement le mécanisme prévu pour ça (recycler le worker
+#   après chaque tâche).
+# - `forkserver` retenu à la place : un unique process serveur, lancé
+#   une fois, sert de point de fork pour chaque worker — aussi léger que
+#   `fork` (pas de réimport complet comme `spawn`), mais compatible
+#   `max_tasks_per_child=1` ci-dessous, qui referke un worker neuf à
+#   chaque tonalité et élimine l'accumulation observée avec `fork`.
+_MP_CONTEXT = multiprocessing.get_context('forkserver')
 
 LRCLIB_URL = 'https://lrclib.net/api/search'
 
@@ -161,6 +190,31 @@ def _parse_lrc(synced_lyrics: str) -> list[dict]:
     return lines
 
 
+def _shift_and_encode(y, sr: int, semitone: int, output_dir: str, job_id: str) -> int:
+    """Génère la version audio d'un demi-ton donné (wav temporaire puis
+    mp3) — exécuté dans un processus worker séparé par `_run_karaoke`,
+    donc doit rester importable/picklable au niveau module (pas de
+    closure) et se débrouiller seul pour ses imports lourds."""
+    import librosa
+
+    shifted = y if semitone == 0 else librosa.effects.pitch_shift(y, sr=sr, n_steps=semitone)
+    wav_path = os.path.join(output_dir, f'_tmp_{job_id}_{semitone}.wav')
+    sf.write(wav_path, shifted.T if shifted.ndim > 1 else shifted, sr)
+
+    mp3_path = os.path.join(output_dir, f'karaoke_{job_id}_{semitone}.mp3')
+    result = subprocess.run(
+        ['ffmpeg', '-y', '-i', wav_path, '-codec:a', 'libmp3lame', '-b:a', '192k', mp3_path],
+        capture_output=True, timeout=120,
+    )
+    os.unlink(wav_path)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f'Conversion mp3 échouée (demi-ton {semitone}) : '
+            f'{result.stderr.decode(errors="replace")[-300:]}'
+        )
+    return semitone
+
+
 def _run_karaoke(
     video_id: str,
     output_dir: str,
@@ -225,24 +279,25 @@ def _run_karaoke(
     os.unlink(audio_path)
 
     n = len(SEMITONES)
-    for i, semitone in enumerate(SEMITONES):
-        shifted = y if semitone == 0 else librosa.effects.pitch_shift(y, sr=sr, n_steps=semitone)
-        wav_path = os.path.join(output_dir, f'_tmp_{job_id}_{semitone}.wav')
-        sf.write(wav_path, shifted.T if shifted.ndim > 1 else shifted, sr)
-
-        mp3_name = f'karaoke_{job_id}_{semitone}.mp3'
-        mp3_path = os.path.join(output_dir, mp3_name)
-        result = subprocess.run(
-            ['ffmpeg', '-y', '-i', wav_path, '-codec:a', 'libmp3lame', '-b:a', '192k', mp3_path],
-            capture_output=True, timeout=120,
-        )
-        os.unlink(wav_path)
-        if result.returncode != 0:
-            raise RuntimeError(
-                f'Conversion mp3 échouée (demi-ton {semitone}) : '
-                f'{result.stderr.decode(errors="replace")[-300:]}'
-            )
-        on_progress(40 + round((i + 1) / n * 60))
+    done = 0
+    # `max_tasks_per_child=1` : chaque worker est reforké à neuf pour
+    # chaque tonalité au lieu d'enchaîner plusieurs pitch-shifts dans le
+    # même processus. Sans ça, testé en prod (2026-09-15) : la mémoire du
+    # worker grossit à chaque tonalité traitée (fragmentation/buffers
+    # STFT non rendus à l'OS) au lieu de rester stable — observé
+    # dépassant même 8Gi sur un run, alors qu'un worker frais pour une
+    # seule tonalité ne consomme qu'une fraction de ça.
+    with concurrent.futures.ProcessPoolExecutor(
+        max_workers=_PITCH_SHIFT_WORKERS, mp_context=_MP_CONTEXT, max_tasks_per_child=1
+    ) as pool:
+        futures = [
+            pool.submit(_shift_and_encode, y, sr, semitone, output_dir, job_id)
+            for semitone in SEMITONES
+        ]
+        for future in concurrent.futures.as_completed(futures):
+            future.result()  # relève l'exception d'un worker, le cas échéant
+            done += 1
+            on_progress(40 + round(done / n * 60))
 
     history_cache.store_processed(video_id, SEMITONES, output_dir, job_id)
     history_cache.record_watch(video_id, meta)
